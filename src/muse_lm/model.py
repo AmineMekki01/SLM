@@ -7,7 +7,6 @@ from torch import Tensor, nn
 from torch.utils.checkpoint import checkpoint
 
 from muse_lm.config import MUSEConfig
-from muse_lm.routing import jensen_shannon_divergence
 
 
 @dataclass
@@ -24,6 +23,8 @@ class MUSEOutput:
     draft_logits: tuple[Tensor, ...]
     loops_used: int
     routing_scores: tuple[Tensor, ...]
+    recurrent_hidden_states: tuple[Tensor, ...]
+    value_predictions: tuple[Tensor, ...]
 
 
 class RotaryEmbedding(nn.Module):
@@ -137,6 +138,15 @@ class LowRankDraftHead(nn.Module):
         return self.up(F.silu(self.down(hidden_states)))
 
 
+class ValueHead(nn.Module):
+    def __init__(self, config: MUSEConfig) -> None:
+        super().__init__()
+        self.linear = nn.Linear(config.d_model, 1)
+
+    def forward(self, hidden_states: Tensor) -> Tensor:
+        return self.linear(hidden_states).squeeze(-1)
+
+
 class MUSEModel(nn.Module):
     def __init__(self, config: MUSEConfig) -> None:
         super().__init__()
@@ -150,6 +160,7 @@ class MUSEModel(nn.Module):
         self.exit_blocks = nn.ModuleList(TransformerBlock(config) for _ in range(config.n_exit_layers))
         self.future_predictor = FuturePredictor(config)
         self.draft_head = LowRankDraftHead(config)
+        self.value_head = ValueHead(config)
         self.final_norm = nn.RMSNorm(config.d_model)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
         self.lm_head.weight = self.token_embedding.weight
@@ -195,6 +206,8 @@ class MUSEModel(nn.Module):
         predictions: list[FuturePrediction],
         draft_logits: list[Tensor],
         routing_scores: list[Tensor],
+        recurrent_hidden_states: list[Tensor],
+        value_predictions: list[Tensor],
     ) -> MUSEOutput:
         for block in self.exit_blocks:
             hidden_states = self._run_block(block, hidden_states)
@@ -206,6 +219,8 @@ class MUSEModel(nn.Module):
             draft_logits=tuple(draft_logits),
             loops_used=len(predictions),
             routing_scores=tuple(routing_scores),
+            recurrent_hidden_states=tuple(recurrent_hidden_states),
+            value_predictions=tuple(value_predictions),
         )
 
     def forward(self, input_ids: Tensor, loops: int = 1) -> MUSEOutput:
@@ -215,11 +230,15 @@ class MUSEModel(nn.Module):
         hidden_states = self._enter(input_ids)
         predictions = []
         draft_logits = []
+        recurrent_hidden_states = []
+        value_predictions = []
         for _ in range(loops):
             hidden_states = self._recur(hidden_states)
             predictions.append(self.future_predictor(hidden_states))
             draft_logits.append(self.draft_head(hidden_states))
-        return self._finish(hidden_states, predictions, draft_logits, [])
+            recurrent_hidden_states.append(hidden_states)
+            value_predictions.append(self.value_head(hidden_states))
+        return self._finish(hidden_states, predictions, draft_logits, [], recurrent_hidden_states, value_predictions)
 
     def forward_adaptive(
         self,
@@ -236,23 +255,21 @@ class MUSEModel(nn.Module):
         predictions = []
         draft_logits = []
         routing_scores = []
-        previous_draft_probabilities = None
+        recurrent_hidden_states = []
+        value_predictions = []
         for loop in range(1, max_loops + 1):
             hidden_states = self._recur(hidden_states)
             predictions.append(self.future_predictor(hidden_states))
-            draft = self.draft_head(hidden_states)
-            draft_logits.append(draft)
-            draft_probabilities = draft[:, -1].float().softmax(dim=-1)
-            if previous_draft_probabilities is not None:
-                score = jensen_shannon_divergence(
-                    draft_probabilities,
-                    previous_draft_probabilities,
-                )
-                routing_scores.append(score)
-                if loop >= min_loops and torch.all(score.detach() <= threshold):
+            draft_logits.append(self.draft_head(hidden_states))
+            recurrent_hidden_states.append(hidden_states)
+            value = self.value_head(hidden_states)
+            value_predictions.append(value)
+            if loop >= min_loops:
+                last_value = value[:, -1]
+                routing_scores.append(last_value)
+                if torch.all(last_value.detach() <= threshold):
                     break
-            previous_draft_probabilities = draft_probabilities
-        return self._finish(hidden_states, predictions, draft_logits, routing_scores)
+        return self._finish(hidden_states, predictions, draft_logits, routing_scores, recurrent_hidden_states, value_predictions)
 
     def num_parameters(self, trainable_only: bool = True) -> int:
         parameters = self.parameters()

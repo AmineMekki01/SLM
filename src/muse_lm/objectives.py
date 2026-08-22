@@ -15,6 +15,7 @@ class ObjectiveWeights:
     hypothesis_balance: float = 0.0
     hypothesis_diversity: float = 0.0
     draft: float = 0.0
+    value: float = 0.0
 
 
 @dataclass
@@ -84,6 +85,16 @@ def language_model_loss(logits: Tensor, labels: Tensor) -> Tensor:
     if labels.size(1) < 2:
         raise ValueError("language-model loss requires at least two tokens")
     return F.cross_entropy(logits[:, :-1].flatten(0, 1), labels[:, 1:].flatten())
+
+
+def per_token_nll(logits: Tensor, labels: Tensor) -> Tensor:
+    return F.cross_entropy(logits[:, :-1].transpose(1, 2), labels[:, 1:], reduction="none")
+
+
+def value_objective(low_output: MUSEOutput, high_output: MUSEOutput, labels: Tensor) -> Tensor:
+    benefit = (per_token_nll(low_output.logits, labels) - per_token_nll(high_output.logits, labels)).detach()
+    predicted = low_output.value_predictions[-1][:, :-1]
+    return F.mse_loss(predicted, benefit)
 
 
 def muse_objective(

@@ -8,6 +8,7 @@ from muse_lm.objectives import (
     future_objective,
     future_span_targets,
     muse_objective,
+    value_objective,
 )
 
 
@@ -56,6 +57,21 @@ def test_full_objective_is_finite_and_backpropagates() -> None:
     assert torch.isfinite(model.future_predictor.branches.grad).all()
     assert model.future_predictor.router.weight.grad is not None
     assert model.draft_head.up.weight.grad is not None
+
+
+def test_value_objective_regresses_measured_benefit_and_backpropagates() -> None:
+    torch.manual_seed(0)
+    model = MUSEModel(MUSEConfig.tiny())
+    input_ids = torch.randint(0, model.config.vocab_size, (2, 10))
+    low_output = model(input_ids, loops=1)
+    high_output = model(input_ids, loops=2)
+
+    loss = value_objective(low_output, high_output, input_ids)
+    loss.backward()
+
+    assert torch.isfinite(loss)
+    assert model.value_head.linear.weight.grad is not None
+    assert torch.isfinite(model.value_head.linear.weight.grad).all()
 
 
 def test_effective_rank_distinguishes_collapsed_states() -> None:

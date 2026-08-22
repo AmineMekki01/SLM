@@ -39,14 +39,22 @@
 - Found and fixed `routing.jensen_shannon_divergence`: float roundoff let it return values slightly below zero (e.g. `-4.9e-10`) for near-identical distributions, which is mathematically impossible for JS divergence and broke a `mean >= 0` test invariant. Clamped at the source function rather than at each of its four call sites (`logit_js`, `future_mode_js`, `draft_js`, `convergence_score`).
 - Noticed `docs/ARCHITECTURE.md`'s adaptive-recurrence description was stale: `forward_adaptive` actually stops on draft-head JS divergence (`draft_js`), not the future-mode convergence score the doc described. Corrected.
 
+- Reran E005 (E005b, `docs/EXPERIMENTS.md`) with `draft_js` included. Required retraining: every existing checkpoint predates the draft head and could not load into the current model. `draft_js` correlation is 0.025 with 2x quartile separation — weak, close to `future_convergence`'s ~0.004-0.013 and far below `logit_js`'s 0.12-0.15 with 7.5x separation. `forward_adaptive`'s routing signal is confirmed to be a poor proxy for the one that actually predicts benefit.
+- E005c: added a `topk_logit_js` signal that projects through the top-32 rows of the tied `lm_head` weight (no new parameters) instead of the trained draft head. Recovers 86% of `logit_js`'s correlation (0.106 vs 0.123). Also added a linear probe combining all signals — only reaches 0.131, barely above `logit_js` alone, meaning the other signals carry little extra information.
+- E005d: exposed `MUSEOutput.recurrent_hidden_states` (the pre-exit-block hidden state per loop) and tested `topk_logit_js` on it instead of the post-exit state `forward_adaptive` could actually afford to use cheaply. Correlation dropped to **-0.019** — noise. The exit blocks (3 transformer layers + norm) are load-bearing for the tied output projection to mean anything; skipping them breaks the signal. A probe over every genuinely-cheap (pre-exit) signal tops out at 0.037. This rules out hand-crafted-or-combined formulas on the current representation as a path to a good router — the representation itself doesn't carry the needed information yet.
+- Rechecked the full-model parameter count (49,266,801) after `draft_head` and `value_head` were added — the "48,698,832" figure logged above predates both and is stale; still under the 50M limit with 733,199 to spare. Also ran the first-ever smoke test of the *full* model config (not proxy/tiny): 20 steps, loops=2, all auxiliary losses including `value_weight` active, no crash, loss falling, ~2,960 tok/s on the M5 Pro.
+- E005e: implemented `ValueHead` (`d_model -> 1` linear on the pre-exit hidden state), trained end-to-end via `objectives.value_objective` against the real measured benefit label (one extra forward pass at `loops - 1`, training-time only, never at inference). Wired into `train.py` (`--value-weight`), `ablations.py` (`value-router` preset), and `forward_adaptive`, which now gates directly on the predicted value instead of `draft_js`/JS-divergence. First proxy run: `value_loss` 0.0368, `value_head` correlation 0.027 — mechanism works, result not yet conclusive (same-recipe reruns show `logit_js` alone swinging 0.06-0.15 at this scale). Measured training cost: +22% wall time on the M5 Pro for the extra forward pass (92s to 112s for 1,000 steps / 1,024,000 tokens, proxy 11.4M-parameter model).
+
+- Ran the first full-scale (46.3M-parameter) comparison (E011, `docs/EXPERIMENTS.md`): `baseline-loop1` vs `recurrent-loop2` vs `value-router`, 3,000 steps / 3,072,000 tokens each, combined FineWeb-Edu+STEM data (35,102,059 tokens available, concatenated into `data/combined/prepared/train.bin`), held-out validation on the original proxy validation split. Recurrence won by -1.1% perplexity (85.07 → 84.11) — this **reverses** the negative proxy-scale E001 screen. The staged auxiliary losses add a further small -0.1pp on top (84.11 → 84.00), not a regression. Wall time on the M5 Pro: 338s / 425s / 578s respectively.
+- Ran E002 (FLOP-matched unique-depth control), same recipe as E011: a 60.5M-parameter, no-weight-sharing model with the same per-token compute as `recurrent-loop2` (12 block-passes) scored 85.43 perplexity — *worse* than both `baseline-loop1` (85.07, fewer FLOPs) and clearly worse than `recurrent-loop2` (84.11, same FLOPs, fewer params). Recurrence's E011 win is not just extra FLOPs — weight-sharing itself is adding value beyond what a bigger non-shared model gets at the same compute. This is the strongest evidence yet for the core architectural bet, single-seed caveat aside.
+
 ### Next
 
-- Rerun E005 routing-signal calibration now that `draft_js` is fixed; compare its correlation against `future_convergence` and `logit_js` before trusting or tuning `forward_adaptive`'s fixed 0.01 threshold.
+- Get a second seed on the E011/E002 comparison to strengthen the recurrence-beats-FLOP-matched-control result before relying on it in any writeup — currently single-seed.
+- Rerun the value-head training with more steps/tokens (proxy scale first — it's cheap) before judging whether `value_head` beats `logit_js`; one short single-seed run is not conclusive given the measured run-to-run noise on this recipe.
 - Replace or augment the weak future-convergence router using the measured output-distribution-movement signal.
-- Replicate promising deterministic-future and staged multi-future results at a larger token budget.
 - Reduce the STEM mixture concentration or increase total exposure to retain general-domain quality.
 - Confirm the official WikiText dataset/metric, synthetic-data policy, and harness revision with organizers.
-- Make a first Git commit; the repository has no commits yet and everything so far is untracked.
 
 ### Risks being monitored
 
@@ -55,4 +63,4 @@
 - routing overhead may erase theoretical savings
 - a 50M model may remain data-limited despite architectural improvements
 - tokenizer-dependent perplexity may make official comparison ambiguous
-- `forward_adaptive` gates on `draft_js` with an unvalidated fixed threshold; no correlation measurement exists for this signal yet
+- `forward_adaptive` now gates on the trained `value_head` (E005e); its first measured correlation (0.027) is not yet shown to beat `logit_js`, so the `threshold=0.01` default is still uncalibrated

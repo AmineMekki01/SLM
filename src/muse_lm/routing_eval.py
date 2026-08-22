@@ -26,6 +26,28 @@ def _correlation(first: torch.Tensor, second: torch.Tensor) -> float:
     return float((first * second).sum() / denominator) if denominator > 0 else 0.0
 
 
+def _fit_probe(features: torch.Tensor, target: torch.Tensor, train_fraction: float = 0.8) -> dict:
+    generator = torch.Generator().manual_seed(0)
+    permutation = torch.randperm(features.size(0), generator=generator)
+    split = int(features.size(0) * train_fraction)
+    train_index, test_index = permutation[:split], permutation[split:]
+    mean = features[train_index].mean(dim=0)
+    std = features[train_index].std(dim=0).clamp_min(1e-8)
+    standardized = (features - mean) / std
+    ones = torch.ones(standardized.size(0), 1)
+    design = torch.cat([standardized, ones], dim=-1)
+    solution = torch.linalg.lstsq(design[train_index], target[train_index].unsqueeze(-1)).solution.squeeze(-1)
+    predicted = design @ solution
+    return {
+        "weights": solution[:-1].tolist(),
+        "bias": solution[-1].item(),
+        "feature_mean": mean.tolist(),
+        "feature_std": std.tolist(),
+        "held_out_correlation": _correlation(predicted[test_index], target[test_index]),
+        "train_correlation": _correlation(predicted[train_index], target[train_index]),
+    }
+
+
 @torch.inference_mode()
 def evaluate_routing(
     model: MUSEModel,
@@ -34,6 +56,7 @@ def evaluate_routing(
     max_loops: int,
     device: torch.device,
     max_batches: int | None = None,
+    topk_candidates: int = 32,
 ) -> dict:
     if model.config.future_hypotheses < 2:
         raise ValueError("routing evaluation requires multiple future hypotheses")
@@ -41,6 +64,7 @@ def evaluate_routing(
         raise ValueError("max_loops must be between two and the configured maximum")
     model.to(device).eval()
     batches = min((len(dataset) + batch_size - 1) // batch_size, max_batches or len(dataset))
+    top_k = min(topk_candidates, model.config.vocab_size)
     signal_values = {
         name: []
         for name in (
@@ -52,6 +76,9 @@ def evaluate_routing(
             "future_mode_js",
             "logit_js",
             "token_entropy",
+            "topk_logit_js",
+            "topk_logit_js_pre_exit",
+            "value_head",
         )
     }
     last_signal_values = {name: [] for name in signal_values}
@@ -63,6 +90,10 @@ def evaluate_routing(
         batch = torch.stack([dataset[index] for index in range(start, stop)]).to(device)
         previous_nll = None
         previous_logits = None
+        previous_topk_probs = None
+        previous_topk_probs_pre_exit = None
+        previous_value_prediction = None
+        topk_indices = None
         for loops in range(1, max_loops + 1):
             output = model(batch, loops=loops)
             logits = output.logits[:, :-1].float()
@@ -71,6 +102,19 @@ def evaluate_routing(
                 batch[:, 1:],
                 reduction="none",
             )
+            if topk_indices is None:
+                topk_indices = output.draft_logits[-1][:, :-1].topk(top_k, dim=-1).indices
+            gathered_weight = F.embedding(topk_indices, model.lm_head.weight)
+            current_topk_probs = torch.einsum(
+                "btkd,btd->btk",
+                gathered_weight,
+                output.hidden_states[:, :-1].float(),
+            ).softmax(dim=-1)
+            current_topk_probs_pre_exit = torch.einsum(
+                "btkd,btd->btk",
+                gathered_weight,
+                output.recurrent_hidden_states[-1][:, :-1].float(),
+            ).softmax(dim=-1)
             if previous_nll is not None and previous_logits is not None:
                 current_prediction = output.future_predictions[-1]
                 previous_prediction = output.future_predictions[-2]
@@ -102,6 +146,15 @@ def evaluate_routing(
                         previous_token_probs,
                     ),
                     "token_entropy": normalized_entropy(current_token_probs),
+                    "topk_logit_js": jensen_shannon_divergence(
+                        current_topk_probs,
+                        previous_topk_probs,
+                    ),
+                    "topk_logit_js_pre_exit": jensen_shannon_divergence(
+                        current_topk_probs_pre_exit,
+                        previous_topk_probs_pre_exit,
+                    ),
+                    "value_head": previous_value_prediction[:, :-1],
                 }
                 benefit = previous_nll - nll
                 benefits.append(benefit.flatten().cpu())
@@ -111,12 +164,17 @@ def evaluate_routing(
                     last_signal_values[name].append(signal[:, -1].cpu())
             previous_nll = nll
             previous_logits = logits
+            previous_topk_probs = current_topk_probs
+            previous_topk_probs_pre_exit = current_topk_probs_pre_exit
+            previous_value_prediction = output.value_predictions[-1]
     benefit = torch.cat(benefits).float()
     last_benefit = torch.cat(last_benefits).float()
     signal_metrics = {}
+    concatenated_signals = {}
     for name in signal_values:
         signal = torch.cat(signal_values[name]).float()
         last_signal = torch.cat(last_signal_values[name]).float()
+        concatenated_signals[name] = signal
         lower = signal <= torch.quantile(signal, 0.25)
         upper = signal >= torch.quantile(signal, 0.75)
         signal_metrics[name] = {
@@ -126,11 +184,22 @@ def evaluate_routing(
             "low_quartile_benefit": benefit[lower].mean().item(),
             "mean": signal.mean().item(),
         }
+    probe_names = sorted(concatenated_signals)
+    feature_matrix = torch.stack([concatenated_signals[name] for name in probe_names], dim=-1)
+    probe = _fit_probe(feature_matrix, benefit)
+    probe["signals"] = probe_names
+    expensive_signals = {"logit_js", "topk_logit_js", "token_entropy"}
+    cheap_names = [name for name in probe_names if name not in expensive_signals]
+    cheap_feature_matrix = torch.stack([concatenated_signals[name] for name in cheap_names], dim=-1)
+    probe_cheap = _fit_probe(cheap_feature_matrix, benefit)
+    probe_cheap["signals"] = cheap_names
     return {
         "batches": batches,
         "examples": int(last_benefit.numel()),
         "mean_extra_loop_benefit": benefit.mean().item(),
         "positive_benefit_rate": benefit.gt(0).float().mean().item(),
+        "probe": probe,
+        "probe_cheap": probe_cheap,
         "signals": signal_metrics,
         "transitions": int(benefit.numel()),
     }
@@ -145,6 +214,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--max-loops", type=int, default=2)
     parser.add_argument("--max-batches", type=int)
+    parser.add_argument("--topk-candidates", type=int, default=32)
     parser.add_argument("--device")
     args = parser.parse_args()
 
@@ -159,6 +229,7 @@ def main() -> None:
         args.max_loops,
         device,
         args.max_batches,
+        args.topk_candidates,
     )
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(dumps(metrics, indent=2) + "\n")

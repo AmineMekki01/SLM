@@ -11,7 +11,7 @@ from torch import Tensor, nn
 from muse_lm.config import MUSEConfig
 from muse_lm.data import TokenBlockDataset
 from muse_lm.model import MUSEModel
-from muse_lm.objectives import ObjectiveWeights, muse_objective
+from muse_lm.objectives import ObjectiveWeights, muse_objective, value_objective
 
 
 @dataclass(frozen=True)
@@ -96,6 +96,7 @@ def objective_weights_at_step(config: TrainingConfig, step: int) -> tuple[Object
             weights.hypothesis_balance * scale,
             weights.hypothesis_diversity * scale,
             weights.draft * scale,
+            weights.value * scale,
         ),
         scale,
     )
@@ -223,6 +224,7 @@ def train(
             "draft_loss": 0.0,
             "future_match": 0.0,
             "routing": 0.0,
+            "value_loss": 0.0,
         }
         for micro_step in range(config.gradient_accumulation):
             sample_step = step * config.gradient_accumulation + micro_step
@@ -253,13 +255,22 @@ def train(
                     config.future_span,
                     config.assignment_temperature,
                 )
-                loss = objective.total / config.gradient_accumulation
+                total = objective.total
+                value_loss = None
+                if objective_weights.value > 0 and config.loops >= 2:
+                    low_output = model(batch, loops=config.loops - 1)
+                    value_loss = value_objective(low_output, output, batch)
+                    total = total + objective_weights.value * value_loss
+                loss = total / config.gradient_accumulation
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"non-finite loss at step {step}")
             scaler.scale(loss).backward()
-            component_sums["loss"] += objective.total.detach().item() / config.gradient_accumulation
+            component_sums["loss"] += total.detach().item() / config.gradient_accumulation
             component_sums["lm_loss"] += objective.language_model.detach().item() / config.gradient_accumulation
             component_sums["draft_loss"] += objective.draft.detach().item() / config.gradient_accumulation
+            component_sums["value_loss"] += (
+                value_loss.detach().item() if value_loss is not None else 0.0
+            ) / config.gradient_accumulation
             component_sums["future_match"] += sum(
                 value.matching.detach().item() for value in objective.future
             ) / (len(objective.future) * config.gradient_accumulation)
@@ -277,6 +288,7 @@ def train(
             "loss": component_sums["loss"],
             "lm_loss": component_sums["lm_loss"],
             "draft_loss": component_sums["draft_loss"],
+            "value_loss": component_sums["value_loss"],
             "future_match": component_sums["future_match"],
             "routing": component_sums["routing"],
             "auxiliary_scale": auxiliary_scale,

@@ -93,3 +93,30 @@ def test_training_logs_and_resumes(tmp_path) -> None:
 
     assert resumed_metrics["step"] == 5
     assert len((run_dir / "metrics.jsonl").read_text().splitlines()) == 5
+
+
+def test_value_loss_runs_when_loops_allow_it(tmp_path) -> None:
+    token_path = tmp_path / "tokens.bin"
+    np.tile(np.arange(32, dtype=np.uint16), 8).tofile(token_path)
+    dataset = TokenBlockDataset(token_path, sequence_length=8)
+    config = TrainingConfig(
+        max_steps=2,
+        batch_size=2,
+        learning_rate=1e-3,
+        warmup_steps=1,
+        decay_steps=1,
+        loops=2,
+        objective_weights=ObjectiveWeights(value=0.1),
+        log_every=1,
+        checkpoint_every=2,
+    )
+
+    metrics = train(
+        MUSEModel(MUSEConfig.tiny()),
+        dataset,
+        config,
+        tmp_path / "value-run",
+        device=torch.device("cpu"),
+    )
+
+    assert metrics["value_loss"] > 0.0

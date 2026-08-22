@@ -20,6 +20,7 @@ def ablation_plan(model: MUSEConfig, training: TrainingConfig) -> tuple[Ablation
         raise ValueError("ablation plan requires at least two recurrent passes")
     no_future = ObjectiveWeights()
     multi_future = ObjectiveWeights(0.03, 0.01, 0.001, 0.001, 0.05)
+    value_router = ObjectiveWeights(0.03, 0.01, 0.001, 0.001, 0.05, 0.1)
     recurrent = replace(training, loops=2, objective_weights=no_future)
     multi = replace(
         training,
@@ -28,9 +29,22 @@ def ablation_plan(model: MUSEConfig, training: TrainingConfig) -> tuple[Ablation
         auxiliary_start_step=training.max_steps // 5,
         auxiliary_warmup_steps=training.max_steps // 5,
     )
+    value = replace(
+        training,
+        loops=2,
+        objective_weights=value_router,
+        auxiliary_start_step=training.max_steps // 5,
+        auxiliary_warmup_steps=training.max_steps // 5,
+    )
+    flop_matched_unique_depth = replace(model, n_recurrent_layers=model.n_recurrent_layers * 2)
     return (
         Ablation("baseline-loop1", model, replace(training, loops=1, objective_weights=no_future)),
         Ablation("recurrent-loop2", model, recurrent),
+        Ablation(
+            "flop-matched-unique-depth",
+            flop_matched_unique_depth,
+            replace(training, loops=1, objective_weights=no_future),
+        ),
         Ablation(
             "deterministic-future",
             replace(model, future_hypotheses=1),
@@ -39,6 +53,7 @@ def ablation_plan(model: MUSEConfig, training: TrainingConfig) -> tuple[Ablation
         Ablation("multi-future", model, multi),
         Ablation("multi-future-no-qk-norm", replace(model, qk_norm=False), multi),
         Ablation("multi-future-no-head-gate", replace(model, head_gate=False), multi),
+        Ablation("value-router", model, value),
     )
 
 

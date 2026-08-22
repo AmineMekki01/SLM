@@ -25,11 +25,11 @@ def test_convergence_score_detects_changing_uncertain_modes() -> None:
     assert convergence_score(current, previous).item() > 0.1
 
 
-def test_adaptive_forward_exits_when_modes_do_not_move() -> None:
+def test_adaptive_forward_exits_when_value_head_predicts_no_benefit() -> None:
     torch.manual_seed(0)
     model = MUSEModel(MUSEConfig.tiny()).eval()
-    model.draft_head.down.weight.data.zero_()
-    model.draft_head.up.weight.data.zero_()
+    model.value_head.linear.weight.data.zero_()
+    model.value_head.linear.bias.data.zero_()
     input_ids = torch.randint(0, model.config.vocab_size, (1, 10))
 
     output = model.forward_adaptive(input_ids, min_loops=2, threshold=0.0)

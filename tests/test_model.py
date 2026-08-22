@@ -20,6 +20,8 @@ def test_tiny_forward_shapes_and_tied_embeddings() -> None:
     assert len(output.future_predictions) == 2
     assert len(output.draft_logits) == 2
     assert output.draft_logits[0].shape == (2, 12, config.vocab_size)
+    assert len(output.value_predictions) == 2
+    assert output.value_predictions[0].shape == (2, 12)
     assert output.future_predictions[0].candidates.shape == (
         2,
         12,

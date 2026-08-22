@@ -33,7 +33,19 @@ def test_routing_evaluation_reports_predictive_utility(tmp_path) -> None:
         "future_mode_js",
         "logit_js",
         "token_entropy",
+        "topk_logit_js",
+        "topk_logit_js_pre_exit",
+        "value_head",
     }
-    for signal in metrics["signals"].values():
+    for name, signal in metrics["signals"].items():
         assert -1.0 <= signal["correlation"] <= 1.0
-        assert signal["mean"] >= 0.0
+        if name != "value_head":
+            assert signal["mean"] >= 0.0
+    probe = metrics["probe"]
+    assert set(probe["signals"]) == set(metrics["signals"])
+    assert len(probe["weights"]) == len(probe["signals"])
+    assert -1.0 <= probe["held_out_correlation"] <= 1.0
+    probe_cheap = metrics["probe_cheap"]
+    assert set(probe_cheap["signals"]) == set(metrics["signals"]) - {"logit_js", "topk_logit_js", "token_entropy"}
+    assert len(probe_cheap["weights"]) == len(probe_cheap["signals"])
+    assert -1.0 <= probe_cheap["held_out_correlation"] <= 1.0

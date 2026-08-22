@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--balance-weight", type=float, default=0.0)
     parser.add_argument("--diversity-weight", type=float, default=0.0)
     parser.add_argument("--draft-weight", type=float, default=0.0)
+    parser.add_argument("--value-weight", type=float, default=0.0)
     parser.add_argument("--auxiliary-start-step", type=int, default=0)
     parser.add_argument("--auxiliary-warmup-steps", type=int, default=0)
     parser.add_argument("--sample-blocks", type=int)
@@ -68,6 +69,7 @@ def main() -> None:
             args.balance_weight,
             args.diversity_weight,
             args.draft_weight,
+            args.value_weight,
         ),
     )
     dataset = TokenBlockDataset(args.train_bin, args.sequence_length)
