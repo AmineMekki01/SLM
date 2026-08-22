@@ -45,7 +45,7 @@ Adjusts discrete future-token prediction horizons using entropy. MUSE instead pr
 
 ### LFM2
 
-Uses hardware-searched gated short convolutions and grouped-query attention for edge inference. MUSE does not claim to reproduce or outperform LFM2 kernels; its focus is adaptive reasoning under the competition cap.
+Uses hardware-searched gated short convolutions and grouped-query attention for edge inference. MUSE does not claim to reproduce or outperform LFM2 kernels; its focus is adaptive reasoning within a self-imposed 40-60M-parameter budget.
 
 - https://www.liquid.ai/research/lfm2-technical-report
 
@@ -74,15 +74,5 @@ Claims requiring evidence:
 4. Is the routing overhead smaller than the compute it saves?
 5. Does the auxiliary objective improve representations while preserving perplexity?
 6. Does an 8,192-token vocabulary provide the best capacity/sequence-length tradeoff?
-7. Which WikiText metric and evaluation-harness revision will organizers use?
-
-## Competition compliance questions
-
-Ask organizers to confirm:
-
-- exact `lm-evaluation-harness` revision and task configurations
-- zero-shot versus few-shot settings
-- whether WikiText scoring means word perplexity, byte perplexity, or bits per byte
-- whether organizers truly require WikiText-103, because the harness's built-in `wikitext` task currently uses WikiText-2 document-level data
-- whether public model-generated datasets are considered prohibited distillation
-- whether non-trainable moving-average copies are counted; the current design avoids relying on one
+7. Does the pedagogy-focused mixture (Cosmopedia + curated reasoning traces, `docs/DATA.md`) measurably improve GSM8K/OpenBookQA/ARC-Challenge accuracy over the general+STEM-web mixture, without destroying HellaSwag/PIQA/WinoGrande?
+8. What does "explains well, like a teacher" actually mean as a measurable target — accuracy on STEM benchmarks alone, or something closer to output quality/style that needs a rubric or LLM-judge eval?

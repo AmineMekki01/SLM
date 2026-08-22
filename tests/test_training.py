@@ -95,6 +95,45 @@ def test_training_logs_and_resumes(tmp_path) -> None:
     assert len((run_dir / "metrics.jsonl").read_text().splitlines()) == 5
 
 
+def test_non_finite_gradient_raises_without_active_scaler(monkeypatch, tmp_path) -> None:
+    token_path = tmp_path / "tokens.bin"
+    np.tile(np.arange(32, dtype=np.uint16), 8).tofile(token_path)
+    dataset = TokenBlockDataset(token_path, sequence_length=8)
+    config = TrainingConfig(max_steps=2, batch_size=2, warmup_steps=1, decay_steps=1)
+
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", lambda *a, **k: torch.tensor(float("nan")))
+
+    with pytest.raises(FloatingPointError, match="non-finite gradient"):
+        train(MUSEModel(MUSEConfig.tiny()), dataset, config, tmp_path / "run", device=torch.device("cpu"))
+
+
+def test_non_finite_gradient_recovers_when_scaler_is_active(monkeypatch, tmp_path) -> None:
+    token_path = tmp_path / "tokens.bin"
+    np.tile(np.arange(32, dtype=np.uint16), 8).tofile(token_path)
+    dataset = TokenBlockDataset(token_path, sequence_length=8)
+    config = TrainingConfig(
+        max_steps=3, batch_size=2, warmup_steps=1, decay_steps=1, log_every=1, checkpoint_every=3
+    )
+
+    monkeypatch.setattr(torch.amp.GradScaler, "is_enabled", lambda self: True)
+    real_clip = torch.nn.utils.clip_grad_norm_
+    calls = {"count": 0}
+
+    def flaky_clip(*args, **kwargs):
+        calls["count"] += 1
+        return torch.tensor(float("nan")) if calls["count"] == 1 else real_clip(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", flaky_clip)
+
+    metrics = train(
+        MUSEModel(MUSEConfig.tiny()), dataset, config, tmp_path / "run", device=torch.device("cpu")
+    )
+
+    assert metrics["step"] == 3
+    lines = (tmp_path / "run" / "metrics.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+
+
 def test_value_loss_runs_when_loops_allow_it(tmp_path) -> None:
     token_path = tmp_path / "tokens.bin"
     np.tile(np.arange(32, dtype=np.uint16), 8).tofile(token_path)

@@ -280,9 +280,13 @@ def train(
         if initial_loss is None:
             initial_loss = component_sums["loss"]
         scaler.unscale_(optimizer)
-        gradient_norm = nn.utils.clip_grad_norm_(model.parameters(), config.gradient_clip)
+        gradient_norm = float(nn.utils.clip_grad_norm_(model.parameters(), config.gradient_clip))
         scaler.step(optimizer)
         scaler.update()
+        if not isfinite(gradient_norm):
+            if not scaler.is_enabled():
+                raise FloatingPointError(f"non-finite gradient at step {step}")
+            continue
         final_metrics = {
             "step": step + 1,
             "loss": component_sums["loss"],
@@ -292,7 +296,7 @@ def train(
             "future_match": component_sums["future_match"],
             "routing": component_sums["routing"],
             "auxiliary_scale": auxiliary_scale,
-            "gradient_norm": float(gradient_norm),
+            "gradient_norm": gradient_norm,
             "learning_rate": optimizer.param_groups[0]["lr"],
             "tokens_seen": (step + 1) * config.batch_size * config.gradient_accumulation * dataset.sequence_length,
             "elapsed_seconds": monotonic() - started,

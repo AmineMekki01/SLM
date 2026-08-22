@@ -10,6 +10,7 @@
 - Rejected an LFM2 clone because its main advantage depends on proprietary search/training infrastructure, larger scales, and distillation that this competition forbids.
 - Chose a nine-unique-block transformer with a three-block recurrent core and a target below 49.5M parameters.
 - Chose staged implementation: baseline first, recurrence second, future hypotheses third, adaptive routing fourth.
+- **Dropped the competition target entirely, and everything tied to it** (user decision, later in the same day): the official WikiText-103 eval-domain alignment, the `lm-evaluation-harness`-revision/organizer-confirmation questions, and the anti-distillation/synthetic-data restriction on training corpora all no longer apply. This supersedes the two competition-driven decisions above (causal-LM-for-the-competition-metric, and rejecting distillation because "this competition forbids" it — the model choice itself still stands, just not for that reason). New goal: the best possible 40-60M-parameter model at science/math/physics that explains concepts pedagogically, like a teacher — not a competition submission. Corpus policy in `docs/DATA.md` rewritten accordingly; teacher-model-distilled/synthetic STEM data (Cosmopedia, MathX-5M, Nemotron-Science-v1, MegaScience, filtered NuminaMath-CoT) is now in scope, curated for relevance to the pedagogy goal rather than excluded for provenance.
 
 ### Environment
 
@@ -53,14 +54,17 @@
 - Get a second seed on the E011/E002 comparison to strengthen the recurrence-beats-FLOP-matched-control result before relying on it in any writeup — currently single-seed.
 - Rerun the value-head training with more steps/tokens (proxy scale first — it's cheap) before judging whether `value_head` beats `logit_js`; one short single-seed run is not conclusive given the measured run-to-run noise on this recipe.
 - Replace or augment the weak future-convergence router using the measured output-distribution-movement signal.
-- Reduce the STEM mixture concentration or increase total exposure to retain general-domain quality.
-- Confirm the official WikiText dataset/metric, synthetic-data policy, and harness revision with organizers.
+- Reduce the STEM mixture concentration or increase total exposure to retain general-domain quality (re-evaluate once the newly-approved pedagogy-focused corpora are mixed in — the mixture target has changed).
+- Ingested and prepared the Cosmopedia pedagogy corpus (`openstax`+`khanacademy`+`auto_math_text`, 20MB cap each, `docs/DATA.md`): 19,140,950 train tokens / 182,697 validation tokens, same 4,096-vocab tokenizer, contamination-scanned. Total tokens now available across all corpora: ~54.2M (14.4M FineWeb-Edu + 20.7M STEM + 19.1M Cosmopedia).
+- Next data step: ingest Nemotron-Science-v1/MegaScience/MathX-5M/filtered NuminaMath-CoT, then rerun the mixture hypothesis from `docs/DATA.md` at the larger combined token budget.
+- Confirmed the `lm-evaluation-harness` adapter actually works end-to-end for the first time in this project (never exercised before): both loglikelihood tasks (OpenBookQA, ARC-Easy) and generation-based tasks (GSM8K) ran successfully via `muse-evaluate` against the `value-router` checkpoint. Results at these tiny sample limits (n=5-20) are near chance/near-zero as expected for a 3,000-step, no-Cosmopedia checkpoint — not a real measurement, just infrastructure validation. This is the metric that actually reflects the STEM-tutor goal; everything measured before this was perplexity, a proxy.
+- Concatenated all three train splits into `data/combined-v2/prepared/train.bin` (54,243,009 tokens, ~103MB) and added `configs/full-4096vocab.json` (the vocab=4096 model-config override used for every full-scale run so far) to the repo so both travel with the project. Prepared for transfer to the RTX 3060 machine for a real (non-screen-scale) training run.
 
 ### Risks being monitored
 
 - recurrent compute may improve reasoning while hurting perplexity
 - future predictors may collapse to one mode
 - routing overhead may erase theoretical savings
-- a 50M model may remain data-limited despite architectural improvements
-- tokenizer-dependent perplexity may make official comparison ambiguous
+- a 40-60M model may remain data-limited despite architectural improvements
+- mixing in large teacher-distilled corpora risks diluting the pedagogical/STEM signal per parameter if not curated for relevance (see E010's STEM-vs-general tradeoff, which generalizes)
 - `forward_adaptive` now gates on the trained `value_head` (E005e); its first measured correlation (0.027) is not yet shown to beat `logit_js`, so the `threshold=0.01` default is still uncalibrated

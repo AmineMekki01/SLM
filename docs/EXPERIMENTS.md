@@ -32,8 +32,9 @@ The project is technically viable when:
 ## Required metrics
 
 - training and validation cross-entropy
-- WikiText word perplexity, byte perplexity, and bits per byte until organizers clarify the official metric
-- HellaSwag, ARC-Easy, PIQA, and WinoGrande accuracy
+- GSM8K, OpenBookQA, and ARC-Challenge accuracy — the primary targets now that the goal is a STEM tutor, not a competition submission
+- HellaSwag, ARC-Easy, PIQA, and WinoGrande accuracy — general-competence sanity checks, to catch STEM specialization destroying broad language ability
+- WikiText perplexity/bits-per-byte — optional general-literacy check only, no longer tied to any required eval domain
 - average recurrent passes
 - training and inference FLOPs estimate
 - wall-clock training time
