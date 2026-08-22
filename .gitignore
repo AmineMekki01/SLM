@@ -1,0 +1,12 @@
+.venv/
+.devin/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+.DS_Store
+artifacts/
+checkpoints/
+data/
+runs/
+wandb/

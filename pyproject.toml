@@ -1,0 +1,45 @@
+[project]
+name = "muse-lm"
+version = "0.1.0"
+description = "Multi-hypothesis uncertainty-guided shared-depth language model"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "numpy==2.2.6",
+    "tokenizers==0.21.2",
+    "torch==2.7.1",
+]
+
+[project.optional-dependencies]
+eval = [
+    "lm-eval==0.4.12",
+]
+data = [
+    "datasets==5.0.1",
+]
+
+[project.scripts]
+muse-ablate = "muse_lm.ablate:main"
+muse-evaluate = "muse_lm.evaluate:main"
+muse-export-contamination = "muse_lm.export_contamination:main"
+muse-ingest = "muse_lm.ingest:main"
+muse-prepare = "muse_lm.prepare:main"
+muse-routing-eval = "muse_lm.routing_eval:main"
+muse-generate-stem = "muse_lm.stem:main"
+muse-ingest-stem = "muse_lm.stem_sources:main"
+muse-train = "muse_lm.train:main"
+muse-validate = "muse_lm.validate:main"
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.1",
+]
+
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

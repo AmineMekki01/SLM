@@ -1,0 +1,20 @@
+The red fox crossed the quiet garden before sunrise.
+The blue bird crossed the quiet garden before sunrise.
+The red fox crossed the quiet garden before sunset.
+A careful student compared the first answer with the second answer.
+A careful student compared the second answer with the third answer.
+The correct answer follows from the facts in the question.
+If the glass falls on stone then the glass may break.
+If rain falls on the garden then the soil becomes wet.
+The small model predicts the next word from earlier words.
+The shared reasoning block can run a second time.
+Several future hypotheses represent different possible continuations.
+Stable predictions allow the recurrent computation to stop early.
+The experiment records loss memory speed and parameter count.
+A controlled baseline changes only one mechanism at a time.
+Training data must remain separate from evaluation examples.
+The final model runs locally without a hosted inference service.
+A green leaf fell from the tall tree during the afternoon.
+The scientist measured the result and repeated the experiment.
+Good documentation distinguishes evidence from an untested hypothesis.
+Every checkpoint stores the model optimizer configuration and step.
